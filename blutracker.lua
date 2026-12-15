@@ -24,7 +24,7 @@
 
 addon.name    = 'BluTracker';
 addon.author  = 'Kalrir';
-addon.version = '1.52';
+addon.version = '1.61';
 addon.desc    = 'Blue Magic spell-learning tracker with a where-to-learn guide.';
 
 require('common');
@@ -61,6 +61,14 @@ local default_config = T{
     bluemage_track_mode    = 'off',   -- 'off' | 'specific' | 'zone'
     bluemage_track_win_x   = 910,
     bluemage_track_win_y   = 200,
+    -- Spell-change timer bar (Blue Magic locked for 60 s after a set change)
+    bluemage_setlock_bar   = true,
+    bluemage_setlock_w     = 180,         -- bar width (px)
+    bluemage_setlock_h     = 10,          -- bar height (px)
+    bluemage_setlock_text  = true,        -- "Blue Magic ready in Ns" above the bar
+    bluemage_setlock_color = 0xFF6699FF,  -- bar fill, ARGB
+    bluemage_setlock_x     = 860,
+    bluemage_setlock_y     = 120,
     bluemage_track_data    = BlueMage.default_track,
     bluemage_show_seen     = true,    -- show the "seen in chat" count in the tracker
     bluemage_seenby_str    = '',      -- per-monster seen counts (self-encoded)
@@ -74,6 +82,7 @@ local default_config = T{
     bluemage_trait_only_learned = false,
     bluemage_trait_only_level   = false,
     bluemage_trait_can_combo    = false,
+    bluemage_trait_grouped      = false,  -- Presets list: grouped into Trait Sets + No Traits
     bluemage_trait_design       = T{},    -- sheet spell id -> true (selected)
     bluemage_trait_sets         = T{},    -- saved set-ups: { name, ids = { spell id, ... } }
     bluemage_trait_loaded       = nil,    -- name of the set-up last saved/loaded
@@ -241,6 +250,14 @@ ashita.events.register('packet_in', 'packet_in_cb', function(e)
     elseif e.id == 0x044 then
         -- Job extra data: the Blue Magic spells currently set (Traits tab Apply).
         pcall(BlueMage.packet_in, e);
+    end
+end);
+
+-- 0x102 = Blue Magic set / unset (from the game menu or Presets Apply):
+-- starts the spell-change timer bar.
+ashita.events.register('packet_out', 'packet_out_cb', function(e)
+    if e.id == 0x102 then
+        pcall(BlueMage.packet_out, e);
     end
 end);
 

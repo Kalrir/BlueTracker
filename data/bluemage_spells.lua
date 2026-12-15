@@ -27,6 +27,7 @@
 *                     catalogued on the Horizon wiki at time of writing)
 *   mp    number|nil -- MP cost ('?' shown when nil / not yet listed)
 *   hz    bool|nil -- true if HorizonXI changes this spell vs retail
+*   stats string|nil -- stats gained / lost while set (from M.STATS below)
 *
 * NOTE on completeness: family/MP for a handful of Lv71-75 spells and the
 * Horizon-only additions (Vanity Dive, Empty Thrash, Occultation, Auroral
@@ -153,7 +154,7 @@ local function keyify(name)
     return (name:lower():gsub('[^%w]', ''))
 end
 
-M.SPELLS = {}       -- array of { key, lvl, name, kind, elem, role, trait, prop, fam, mp, hz, aliases }
+M.SPELLS = {}       -- array of { key, lvl, name, kind, elem, role, trait, prop, fam, mp, hz, aliases, stats }
 M.BY_KEY = {}       -- key -> record
 M.BY_NAME = {}      -- exact name -> record
 
@@ -165,6 +166,111 @@ M.BY_NAME = {}      -- exact name -> record
 M.ALIASES = {
     quadraticcontinuum = { 'Quad. Continuum' },
     windsofpromyvion   = { 'Winds of Promy.' },
+}
+
+-- Stats a spell adds or takes away while it's set, as printed on its in-game
+-- card (cards/ folder). key -> text. Spells whose card lists none aren't here.
+M.STATS = {
+    ['1000needles']    = 'VIT+3 AGI+3',
+    actinicburst       = 'HP+20 CHR+2',
+    amplification      = 'HP-5 MP+5',
+    auroraldrape       = 'INT+1',
+    awfuleye           = 'MND+1',
+    badbreath          = 'INT+2 MND+2',
+    battledance        = 'DEX+2',
+    blastbomb          = 'STR+1',
+    blitzstrahl        = 'DEX+3',
+    blooddrain         = 'HP-5 MP+5',
+    bloodsaber         = 'HP-5 MP+5',
+    bludgeon           = 'STR+1',
+    bodyslam           = 'VIT+1 MP+5',
+    bombtoss           = 'STR+2',
+    cannonball         = 'STR+1 DEX+1',
+    chaoticeye         = 'AGI+1',
+    clawcyclone        = 'VIT+1',
+    coldwave           = 'INT-1',
+    cursedsphere       = 'MND+1',
+    deathray           = 'HP-5 MP+5',
+    deathscissors      = 'MND+2 CHR+2 HP+5',
+    diamondhide        = 'VIT+1',
+    digest             = 'HP-5 MP+5',
+    dimensionaldeath   = 'DEX+1 CHR+1 HP+5',
+    disseverment       = 'INT+1 MND-1',
+    emptythrash        = 'STR+1',
+    enervation         = 'HP-5 MP+5',
+    exuviation         = 'HP+5 MP+5 CHR+1',
+    eyesonme           = 'HP-5 MP+15',
+    featherstorm       = 'CHR+2 HP+5',
+    feathertickle      = 'AGI+1',
+    filamentedhold     = 'VIT+1',
+    firespit           = 'STR+3',
+    flyinghippress     = 'AGI+1',
+    footkick           = 'AGI+1',
+    freneticrip        = 'INT+1',
+    frightfulroar      = 'AGI+2',
+    frostbreath        = 'INT-2',
+    frypan             = 'DEX+2',
+    geistwall          = 'HP-5 MP+10',
+    grandslam          = 'INT+1',
+    headbutt           = 'DEX+2',
+    healingbreeze      = 'CHR+2 HP+10',
+    heatbreath         = 'STR+3',
+    hecatombwave       = 'AGI+1',
+    helldive           = 'CHR+1 HP+5',
+    hydroshot          = 'MND+2',
+    hystericbarrage    = 'DEX+2 AGI+1',
+    icebreak           = 'INT+1',
+    infrasonics        = 'INT+1',
+    jetstream          = 'DEX+2',
+    jettatura          = 'MP+15',
+    lightofpenance     = 'CHR+1 HP+15',
+    lowing             = 'HP-5',
+    maelstrom          = 'MND+2',
+    magicfruit         = 'CHR+1 HP+5',
+    magichammer        = 'MP-5 MND+2',
+    magnetitecloud     = 'VIT+2',
+    mandibularbite     = 'INT+1',
+    mementomori        = 'INT+1',
+    mindblast          = 'MP+5 MND+1',
+    mpdrainkiss        = 'MP+5',
+    mysteriouslight    = 'AGI+3',
+    pineconebomb       = 'STR+1',
+    plasmacharge       = 'STR+3 DEX+3',
+    poisonbreath       = 'MND+1',
+    pollen             = 'CHR+1 HP+5',
+    powerattack        = 'MND+1',
+    quadraticcontinuum = 'DEX+2 CHR-1',
+    queasyshroom       = 'HP-5 MP+5',
+    radiantbreath      = 'CHR+1 HP+5',
+    ramcharge          = 'HP+5',
+    reactorcool        = 'INT+3 MND+3',
+    refueling          = 'AGI+2',
+    salinecoat         = 'MP+10 VIT+2 AGI+2',
+    sandspin           = 'VIT+1',
+    sandspray          = 'VIT+1',
+    screwdriver        = 'VIT+1 CHR+1 HP+10',
+    selfdestruct       = 'STR+2',
+    sheepsong          = 'CHR+1 HP+5',
+    sickleslash        = 'HP-5 MP+15',
+    smiteofrage        = 'AGI+3',
+    soporific          = 'HP-5 MP+5',
+    spinalcleave       = 'VIT+2 INT+1 MND+1',
+    sproutsmack        = 'MND+1',
+    stinkinggas        = 'AGI+1',
+    tailslap           = 'MND+2',
+    temporalshift      = 'HP+10 MP+15',
+    terrortouch        = 'HP-5 MP+10',
+    uppercut           = 'STR+2 DEX+1',
+    vanitydive         = 'AGI+1',
+    venomshell         = 'MND+2',
+    verticalcleave     = 'VIT+1 HP-5 MP+5',
+    voracioustrunk     = 'AGI+2',
+    warmup             = 'VIT+1',
+    wildcarrot         = 'HP+5',
+    wildoats           = 'CHR+1 HP+10',
+    windsofpromyvion   = 'MND+1 CHR-2',
+    yawn               = 'CHR+1 HP+5',
+    zephyrmantle       = 'AGI+2',
 }
 
 for _, r in ipairs(M.LIST) do
@@ -182,6 +288,7 @@ for _, r in ipairs(M.LIST) do
         key   = keyify(r[2]),
     }
     rec.aliases = M.ALIASES[rec.key]
+    rec.stats   = M.STATS[rec.key]
     M.SPELLS[#M.SPELLS + 1] = rec
     M.BY_KEY[rec.key]  = rec
     M.BY_NAME[rec.name] = rec

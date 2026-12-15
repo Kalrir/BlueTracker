@@ -2,7 +2,7 @@
 
 Blue Magic tracker addon for **Ashita v4 / HorizonXI** (75-era, LSB server).
 Install path: `<Ashita>/addons/blutracker/` — load with `/addon load blutracker`.
-Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
+Current version: **1.61** (Presets tab: Save / Load / Apply, search, No Traits).
 
 > Keep this file up to date after every change and re-upload it to the
 > "FFXI BlueTracker" project.
@@ -25,7 +25,7 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
 
 | File | Contents |
 |---|---|
-| `bluemage_spells.lua` | Spell DB (`DB.SPELLS`, `DB.BY_KEY`, `DB.keyify`, ROLES/FAMILIES/TRAITS lists). key = lowercase name, non-alnum stripped. Level, kind, trait, family and MP **verified against the in-game spell cards** (`cards/` folder, 106 cards) in 1.43. |
+| `bluemage_spells.lua` | Spell DB (`DB.SPELLS`, `DB.BY_KEY`, `DB.keyify`, ROLES/FAMILIES/TRAITS lists). key = lowercase name, non-alnum stripped. Level, kind, trait, family and MP **verified against the in-game spell cards** (`cards/` folder, 106 cards) in 1.43. `DB.STATS` (key -> card text, e.g. `'HP-5 MP+5'`; 100 spells, the other 6 cards list none) → `rec.stats`, shown as "Stats when set" in the Spells tab tooltip and the Presets hover card. |
 | `bluemage_spellids.lua` (`SID`) | spell key -> FFXI spell id (512+). `id - 0x200` is the byte used in packets 0x102/0x044. |
 | `bluemage_setpoints.lua` (`BP`) | spell key -> set-point cost, from the HorizonXI wiki spell list "B" column. Used for spells not on the trait sheet (sheet cost wins). All 14 no-trait spells' values match the in-game cards. |
 | `cards/` | User's in-game spell tooltip screenshots (one per spell, png/webp) — the source of truth for level / MP / set points / trait / trait points / family. Not loaded by the addon. |
@@ -38,6 +38,19 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
 | `mob_positions.lua` | Spawn points per zone/mob (big, generated). |
 | `zone_map_index.lua` | Zone -> client map table index. |
 
+### Folders on disk
+
+`<Ashita>` = `AshitaCore:GetInstallPath()` = `~/Games/HorizonXI/Game` on Linux, `C:\Games\HorizonXI\Game` on Windows. Ashita settings folders are named `<Name>_<ServerId>`; `defaults/` is used before login.
+
+| Folder | Read / write | What's there |
+|---|---|---|
+| `<Ashita>/addons/blutracker/` | R | The code (`addon.path`), `data/`, `src/`, `gdifonts/`, `sounds/` (BlueLearn splash wav). The addon writes nothing here. |
+| `<Ashita>/addons/blutracker/maps/` | R (optional) | PNG zone maps for `load_map_texture` in tracker.lua. **The folder doesn't exist**, so each lookup is cached as a miss and returns nil. |
+| `<Ashita>/addons/blutracker/cards/`, `tools/` | — | Reference screenshots and the generator script. Not loaded. |
+| `<Ashita>/config/addons/BluTracker/<Name>_<ServerId>/settings.lua` | R + W | `cfg` (Ashita settings, per character) plus `defaults/settings.lua`. Holds the off-job cache, presets and the floor cache (`bluemage_floorcache_str`). |
+| `<Ashita>/config/addons/BluTracker/*/floorcache.lua` | — | Leftover from an older version. The current code keeps the floor cache inside settings.lua and never reads this file. |
+| FFXI client DATs (`<Ashita>/SquareEnix/FINAL FANTASY XI/ROM*/`) | R | `src/gamemap.lua` opens zone map DATs through Ashita's ResourceManager (`GetFilePath`), so the path is never hard-coded. |
+
 ---
 
 ## blutracker.lua (host)
@@ -47,7 +60,7 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
   Off-job cache (1.49): **`bluemage_cache_level`**, **`bluemage_cache_skill`** (0 = never seen on BLU);
   learned spells are cached in `bluemage_data.learned` (per character).
   Traits-tab keys: `bluemage_trait_manual`, `_points`, `_last_level`,
-  `_only_learned`, `_only_level`, `_can_combo`, `_design` (spell id -> true; sheet id or DB key),
+  `_only_learned`, `_only_level`, `_can_combo`, **`_grouped`** (Trait Sets view, default off), `_design` (spell id -> true; sheet id or DB key),
   **`_sets`** (saved set-ups), **`_loaded`** (name of last saved/loaded set-up).
 - Events:
   - `load` → `BlueMage.init(host)`
@@ -56,6 +69,7 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
   - `packet_in`: `0x00A` sets `reinit_pending` (settings reload + `BlueMage.init` run on the
     next `d3d_present`, not inside the packet callback); `0x00B` save; `0x028` → seen counter;
     **`0x044` → `BlueMage.packet_in` (current set Blue Magic spells, for Apply)**
+  - `packet_out`: `0x102` → `BlueMage.packet_out` (spell-change timer)
   - `d3d_present` → `BlueMage.render`
 
 ## tracker.lua (module `M`) — approximate line numbers
@@ -78,7 +92,8 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
 | 3093 | `RenderZoneTab()` |
 | 3334–4500 | **Presets tab** closure (`RenderTraitsTab`; tab label "Presets", formerly "Traits") — see below |
 | 4345 | `RenderCounterTab` closure |
-| 4526 | `RenderConfigTab()` (Settings tab) |
+| ~5250 | **Spell-change timer** (`do` block, on `M`): `M.packet_out` (near `M.packet_in`) sets `M._lock_pending` for an outgoing 0x102 with job byte 16 (`SendBlu` sets it too); `M._setlock_render()` (called from `M.render` right after `RenderTracker`, so it shows with the main window closed) starts a fixed `LOCK_SECS` = 60 countdown (`os.clock`) and draws a small title-less window "Blue Magic ready in Ns" (`_text`) + `DrawProgressBar` (filling up; `_w` × `_h` px, `_color` ARGB fill — `DrawProgressBar` takes an optional fill color) while on BLU main/sub. Position `cfg.bluemage_setlock_x/_y`, honours `bluemage_lock_ui`; off with `bluemage_setlock_bar`. `M.setlock_preview()` = Test Timer (shows even off BLU / with the bar turned off), `M.setlock_testing()` / `M.setlock_cancel()` = the button turns into Cancel while a test runs (a real spell change ends the test and keeps counting), `M.setlock_reset_pos(x, y)` = Reset position (ImGuiCond_Always for one frame). All `bluemage_setlock_*` keys are reset by `M.reset_settings`. 60 s comes from the LSB 0x102 handler (forces a 60 s recast on every set spell after any 0x102 for BLU, the all-zero refresh included); it's a local timer, not read from the client's recast memory. |
+| ~5300 | `RenderConfigTab()` (Settings tab). Sections: Window, Action Learned Splash, **Spell-Change Timer** (Show timer bar, Bar width, Bar height, Show countdown text, Bar color, Test Timer/Cancel + Reset position), Maps, Seen Counter, Defaults |
 | ~4700 | `M.render()` — per-frame: splash, seen flush, **`M._trt_tick()`**, spellbook sync, tracker window, main window + tabs, then **`M._trt_windows()`** |
 | 4981+ | `M.command`, `M.seen_command`, `M.debug_floors`, `M.text_in`, `M.splash_preview`, `M.unload`, `M.reset_settings` |
 
@@ -137,7 +152,7 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
   `Design()` (= `cfg.bluemage_trait_design`), `UseCombo`, `DesignTotals` (trait spells + `EXTRAS`).
 - Spell details (Spells-tab info) for every Presets spell: `SpellInfo(s)` → type
   ("Magical - Enfeeble" / "Physical - Damage", `ROLE_COLORS`), element (`ELEM_COLORS`), effect
-  (`rec.prop`), MP. Shown **only in the hover card** `SpellTooltip(s, block, isL, trait_line)`
+  (`rec.prop`), MP, stats when set (`rec.stats`). Shown **only in the hover card** `SpellTooltip(s, block, isL, trait_line)`
   (Trait Sets, No Traits and the Spells Set list) — rows stay one line (user preference: less
   clutter; a second info line was tried in 1.29 and removed in 1.30).
 - Left pane (a group: search row, then scrolling child
@@ -152,6 +167,11 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
     `elem == 'Ranged'`). **MAB** box after Ranged (1.51, `trt_kind.mab`): narrows (AND, not "any of") to
     `MabHit(r)` = kind Mag + role Damage, prop not "Breath...", not in `MAB_EXCLUDE` (1000 Needles,
     Self-Destruct, Temporal Shift, Plasma Charge) — the 14 magical nukes Magic Attack Bonus boosts.
+  - `RenderCostFilters()` (1.53) — **"Cost" row under Spell type**: checkboxes 1-4 (`trt_cost[1..4]`,
+    session-only; none ticked = any cost; ticked = any of, matched on `s.cost`, so cost-5 spells hide
+    whenever a box is ticked). `CostActive()`; checked first in `KindHit`, included in
+    `FiltersActive` / `FilterSig`. **Sort by cost** box after 4 (1.58, `trt_cost_sort`, session-only):
+    `ByCost` (cost, then level, then name) sorts the flat list, each trait's table and No Traits.
   - `RenderElementFilter(w)` — "Element: X" combo, **first item on the "Spell type" row**
     (width from `ElementComboWidth()` = longest label + arrow) (`TRT_ELEMENTS`: None +
     Fire/Ice/Wind/Earth/Thunder/Water/Light/Dark + Slashing/Piercing/Blunt (physical damage types,
@@ -170,8 +190,16 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
     list was removed in 1.41 (`TraitCombos` still computes `minimal` — it feeds `used` for the
     Can Combo filter). The
     trait sheet's `rule` text is no longer shown (still in the data file).
+  - **List view (1.54)**: `cfg.bluemage_trait_grouped` (the **Trait Sets** box at the end of the
+    "Spells List" row) picks the left-pane view. Off (default): `RenderAllSpells(myLvl, learnedCount, pw)`
+    — one "Spells (N)" table (Set | Cost | Spell | Lv) of every sheet spell + `EXTRAS`, deduped by id,
+    sorted level then name; same level/learned/search/element/type/cost filters; search also matches
+    trait names (`TRAITS_OF[id]` = `{ {t, pts}, ... }`); Can Combo keeps a trait spell if any of its
+    traits is unreachable or uses it in a combo (no-trait spells always kept); hover card lists every
+    trait + pts. On: `RenderTraitReference` + `RenderNoTraits` (below). `NoteCard(pw)` records
+    `trt_card` for the search row in either view.
   - `RenderNoTraits(myLvl, pw)` — "No Traits (N)": every `EXTRAS` spell (no job trait), table
-    Set | Lv | Spell | Cost with a checkbox into the designer; honours the level/learned filters
+    Set | Cost | Spell | Lv with a checkbox into the designer; honours the level/learned filters
     and the search / element / type filters; hover card shows the spell details.
 - `BlueJobLevel`, `MaxBluePoints` (10 +5 per 10 levels from the current, possibly capped, level + Assimilation).
   HorizonXI Assimilation (hidden, main job) from **total** learned spells (horizonffxi.wiki/BLU):
@@ -216,11 +244,12 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
     Apply tooltip: "Equip Currently Selected Spells"),
     "Loaded: name (modified)", status line.
 - `RenderTraitDesigner` — right pane: **Your Set-up** (`Set points: X / Y - Z Left`,
-  over-budget warning, Save/Load/Apply), Traits Gained, Spells Set (no-trait spells too;
-  buttons: Clear set-up | Load Current Set).
+  over-budget warning, Save/Load/Apply), Traits Gained, **Stats Gained** (3×3 grid in `STAT_ORDER`,
+  totals from `StatTotals(chosen)` parsing each `rec.stats`; green gain, red loss, grey 0),
+  Spells Set (no-trait spells too; buttons: Clear set-up | Load Current Set).
 - `RenderTraitsTab` — controls panel "Blue Points & Filters" (rows: Blue points [Set manually],
-  Max points (manual only), Assimilation, Filters [Only learned, At/below my
-  level, Can Combo], Spell type [Element dropdown, Magic, Physical, Ranged]) + two panes.
+  Max points (manual only), Assimilation, Spells List (was "Filters") [Only learned, At/below my
+  level, Can Combo, Trait Sets], Spell type [Element dropdown, Magic, Physical, Ranged, MAB], Cost [1-4]) + two panes.
 
 ---
 
@@ -228,6 +257,7 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
 
 | Dir | Id | Use |
 |---|---|---|
+| out | 0x102 | (watched) Blue Magic set change → spell-change timer bar |
 | in | 0x00A / 0x00B | Zone in (reload per-char settings) / zone out (save) |
 | in | 0x028 | Action packet → seen counter |
 | in | 0x044 | Job extra data → current BLU set spells (Presets Apply / Load Current Set) |
@@ -239,6 +269,21 @@ Current version: **1.52** (Presets tab: Save / Load / Apply, search, No Traits).
 
 ## Change log
 
+- **1.61** — Presets: new **Stats Gained** card under Traits Gained with the totals for Your Set-up.
+- **1.60** — Spell descriptions: "Stats when set" line (stats gained / lost, from the spell cards) in the
+  Spells tab tooltip and the Presets hover card.
+- **1.59** — Presets: Cost and Lv columns swapped (Set | Cost | Spell | Lv, Pts last in trait tables).
+- **1.58** — Presets: **Sort by cost** box on the Cost row — spell lists go lowest to highest cost.
+- **1.57** — Spell-Change Timer settings: Duration removed (fixed 60 s), Bar height added, Test Timer
+  turns into Cancel while the test runs.
+- **1.56** — Settings: own **Spell-Change Timer** section (on/off, duration, bar width, countdown text,
+  bar color, Test Timer, Reset position); the row in Window was removed. Reset All covers it.
+- **1.55** — Spell-change timer: after any Blue Magic set change (game menu, Apply or Load Current Set) a
+  small bar counts down the 60 s before Blue Magic can be cast. Settings → Window: on/off + Preview.
+- **1.54** — Presets: "Filters" row renamed **Spells List**; new **Trait Sets** box at its end. Off (default)
+  the left pane is one level-ordered list of every spell; on, it's the old Trait Sets + No Traits view.
+- **1.53** — Presets: new Cost row under Spell type — 1 / 2 / 3 / 4 set-point boxes filter Trait Sets
+  and No Traits (any of; none ticked = all costs).
 - **1.52** — Spells tab heading shows "Blue Magic Skill current / max" (max = skill cap for your level, or the
   capped level in a level-capped area) from new `data/bluemage_skillcaps.lua`.
 - **1.51** — Presets: MAB checkbox on the Spell type row (after Ranged) — shows only spells Magic Attack

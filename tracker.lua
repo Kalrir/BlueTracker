@@ -1501,6 +1501,7 @@ local function DrawSpellRow(r, bluLvl, skill)
         imgui.Text(('Needs Blue Magic skill %d'):format(REQSK[r.key] or 0))
         imgui.Text('Type: ' .. r.elem)
         imgui.Text('Trait when set: ' .. r.trait)
+        imgui.Text('Stats when set: ' .. (r.stats or 'None'))
         imgui.Text('Effect / SC: ' .. (r.prop or '-'))
         imgui.Text('Learn from: ' .. ((r.fam and r.fam ~= '\226\128\148') and r.fam or 'not catalogued'))
         imgui.Text('MP: ' .. (r.mp and tostring(r.mp) or '?'))
@@ -1587,14 +1588,14 @@ end
 -- =========================
 -- Progress bar (manual; no imgui.ProgressBar in this binding)
 -- =========================
-local function DrawProgressBar(frac, w, h)
+local function DrawProgressBar(frac, w, h, fill)
     local x, y = imgui.GetCursorScreenPos()
     local dl = imgui.GetWindowDrawList()
     -- Codex palette: frame-bg track, accent-blue fill (green when complete),
     -- panel border, rounded ends. Same footprint as before.
     dl:AddRectFilled({ x, y }, { x + w, y + h }, imgui.GetColorU32({ 0.14, 0.15, 0.20, 1.0 }), 3.0)
     if frac > 0 then
-        local col = (frac >= 1.0) and { 0.45, 0.85, 0.52, 1.0 } or { 0.40, 0.60, 1.00, 1.0 }
+        local col = (frac >= 1.0) and { 0.45, 0.85, 0.52, 1.0 } or fill or { 0.40, 0.60, 1.00, 1.0 }
         dl:AddRectFilled({ x, y }, { x + math.max(h, w * math.min(1, frac)), y + h }, imgui.GetColorU32(col), 3.0)
     end
     dl:AddRect({ x, y }, { x + w, y + h }, imgui.GetColorU32(UIK.UI.border), 3.0, 0, 1.0)
@@ -2784,6 +2785,14 @@ function M.packet_in(e)
     if #q < 64 then q[#q + 1] = data end
 end
 
+-- Outgoing 0x102 with job byte 16 = a Blue Magic set change. The server then
+-- puts every set spell on a 60 s recast; only flag it here (drawn in render).
+function M.packet_out(e)
+    local data = e.data
+    if type(data) ~= 'string' or #data < 0x0C then return end
+    if data:byte(0x08 + 1) == BLU_JOB_ID then M._lock_pending = true end
+end
+
 function M._drain_actions()
     local q = M._act_q
     if #q == 0 then return end
@@ -3648,6 +3657,21 @@ local function DesignTotals()
     return used, count, per, chosen
 end
 
+-- Stats the chosen spells add up to: stat name -> total (rec.stats is 'HP-5 MP+5').
+local STAT_ORDER = { 'HP', 'MP', 'STR', 'DEX', 'VIT', 'AGI', 'INT', 'MND', 'CHR' }
+local function StatTotals(chosen)
+    local totals = {}
+    for _, c in ipairs(chosen) do
+        local stats = c.s.rec and c.s.rec.stats
+        if stats then
+            for name, val in stats:gmatch('(%a+)([+-]%d+)') do
+                totals[name] = (totals[name] or 0) + tonumber(val)
+            end
+        end
+    end
+    return totals
+end
+
 local COL_DIM    = { 0.55, 0.58, 0.72, 1.0 }
 local COL_HEAD   = { 0.80, 0.90, 1.00, 1.0 }
 local COL_TEXT   = { 0.82, 0.85, 0.94, 1.0 }
@@ -3666,7 +3690,7 @@ end
 
 -- Spells-tab style details for a Presets spell (nil when it isn't in the DB).
 --   type "Magical - Enfeeble" / "Physical - Damage", element (Fire / Slashing /
---   Ranged...), effect, MP.
+--   Ranged...), effect, MP, stats gained / lost while set.
 local function SpellInfo(s)
     local r = s and s.rec
     if not r then return nil end
@@ -3677,10 +3701,11 @@ local function SpellInfo(s)
         ecol = ELEM_COLORS[r.elem] or COL_TEXT,
         eff  = (r.prop and r.prop ~= '') and r.prop or '-',
         mp   = r.mp and tostring(r.mp) or '?',
+        stats = r.stats or 'None',
     }
 end
 
--- Hover card for a Presets spell: name, type, element, effect, MP, cost,
+-- Hover card for a Presets spell: name, type, element, effect, MP, stats, cost,
 -- trait, then learned / blocked status.
 local function SpellTooltip(s, block, isL, trait_line)
     local i = SpellInfo(s)
@@ -3692,6 +3717,7 @@ local function SpellTooltip(s, block, isL, trait_line)
         TextC(i.ecol, 'Element: ' .. i.elem)
         TextC(COL_TEXT, 'Effect: ' .. i.eff)
         TextC(COL_TEXT, 'MP: ' .. i.mp)
+        TextC(COL_TEXT, 'Stats when set: ' .. i.stats)
     else
         TextC(COL_GREY, 'Not in the Horizon spell list')
     end
@@ -3713,17 +3739,17 @@ local function RenderTraitBody(t, visible, myLvl, learnedCount)
         TextC(COL_WARN, ('Only %d / %d trait points from these spells.'):format(pts, t.need))
     end
 
-    -- Spell table: Set | Lv | Spell | Cost | Pts, sized to the panel (spell
+    -- Spell table: Set | Cost | Spell | Lv | Pts, sized to the panel (spell
     -- details are in the hover card).
     local tw = math.max(160, K.inner_width() - 12)
     if imgui.BeginTable('##trtcols_' .. t.name, 5, ImGuiTableFlags_SizingFixedFit or 0, { tw, 0 }) then
         imgui.TableSetupColumn('set',   ImGuiTableColumnFlags_WidthFixed or 0, 30)
-        imgui.TableSetupColumn('lv',    ImGuiTableColumnFlags_WidthFixed or 0, 30)
-        imgui.TableSetupColumn('spell', ImGuiTableColumnFlags_WidthStretch or 0)
         imgui.TableSetupColumn('cost',  ImGuiTableColumnFlags_WidthFixed or 0, 36)
+        imgui.TableSetupColumn('spell', ImGuiTableColumnFlags_WidthStretch or 0)
+        imgui.TableSetupColumn('lv',    ImGuiTableColumnFlags_WidthFixed or 0, 30)
         imgui.TableSetupColumn('pts',   ImGuiTableColumnFlags_WidthFixed or 0, 30)
         imgui.TableNextRow()
-        for i, h in ipairs({ 'Set', 'Lv', 'Spell', 'Cost', 'Pts' }) do
+        for i, h in ipairs({ 'Set', 'Cost', 'Spell', 'Lv', 'Pts' }) do
             imgui.TableSetColumnIndex(i - 1); TextC(COL_COLHEAD, h)
         end
         for _, s in ipairs(visible) do
@@ -3740,7 +3766,7 @@ local function RenderTraitBody(t, visible, myLvl, learnedCount)
             end
             imgui.TableSetColumnIndex(1)
             imgui.AlignTextToFramePadding()
-            TextC(block and COL_GREY or COL_TEXT, tostring(s.lvl))
+            TextC(block and COL_GREY or COL_TEXT, tostring(s.cost))
             imgui.TableSetColumnIndex(2)
             imgui.AlignTextToFramePadding()
             local isL = s.rec and learned and learned[s.rec.key]
@@ -3751,7 +3777,7 @@ local function RenderTraitBody(t, visible, myLvl, learnedCount)
             end
             imgui.TableSetColumnIndex(3)
             imgui.AlignTextToFramePadding()
-            TextC(block and COL_GREY or COL_TEXT, tostring(s.cost))
+            TextC(block and COL_GREY or COL_TEXT, tostring(s.lvl))
             imgui.TableSetColumnIndex(4)
             imgui.AlignTextToFramePadding()
             TextC(block and COL_GREY or COL_TEXT, tostring(s.pts))
@@ -3797,6 +3823,18 @@ end
 local TRT_ELEMENTS = { 'None', 'Fire', 'Ice', 'Wind', 'Earth', 'Thunder', 'Water', 'Light', 'Dark', 'Slashing', 'Piercing', 'Blunt' }
 local trt_elem = 'None'
 local trt_kind = { magic = false, phys = false, ranged = false, mab = false }
+-- Cost row (1.53): set-point cost boxes 1-4; none ticked = any cost, ticked = any of.
+local trt_cost = { false, false, false, false }
+local function CostActive()
+    return trt_cost[1] or trt_cost[2] or trt_cost[3] or trt_cost[4]
+end
+-- "Sort by cost" box (1.58): lists go lowest cost first (then level, name).
+local trt_cost_sort = false
+local function ByCost(a, b)
+    if (a.cost or 0) ~= (b.cost or 0) then return (a.cost or 0) < (b.cost or 0) end
+    if (a.lvl or 0) ~= (b.lvl or 0) then return (a.lvl or 0) < (b.lvl or 0) end
+    return a.name < b.name
+end
 
 -- "MAB" box (1.51): spells Magic Attack Bonus boosts = the magical nukes.
 -- Not breath spells (damage from HP / level), physical spells, drains,
@@ -3809,6 +3847,7 @@ local function MabHit(r)
 end
 
 local function KindHit(s)
+    if CostActive() and not trt_cost[s.cost] then return false end
     local r = s.rec
     local any = trt_kind.magic or trt_kind.phys or trt_kind.ranged
     if not r then return trt_elem == 'None' and not any and not trt_kind.mab end
@@ -3825,7 +3864,7 @@ end
 
 -- Any search / element / type filter in use?
 local function FiltersActive(needle)
-    return needle ~= '' or trt_elem ~= 'None' or trt_kind.magic or trt_kind.phys or trt_kind.ranged or trt_kind.mab
+    return needle ~= '' or trt_elem ~= 'None' or trt_kind.magic or trt_kind.phys or trt_kind.ranged or trt_kind.mab or CostActive()
 end
 
 -- While filtering, matching traits start collapsed and open on click; that
@@ -3834,7 +3873,16 @@ end
 local filter_open, filter_sig = {}, nil
 local function FilterSig(needle)
     return table.concat({ needle, trt_elem, tostring(trt_kind.magic), tostring(trt_kind.phys),
-        tostring(trt_kind.ranged), tostring(trt_kind.mab) }, '|')
+        tostring(trt_kind.ranged), tostring(trt_kind.mab),
+        tostring(trt_cost[1]), tostring(trt_cost[2]), tostring(trt_cost[3]), tostring(trt_cost[4]) }, '|')
+end
+
+-- Remember where the first card of the left pane sits, for the search row.
+local function NoteCard(pw)
+    pcall(function()
+        local x = imgui.GetCursorScreenPos()
+        if type(x) == 'number' then trt_card = { x = x, w = pw } end
+    end)
 end
 
 local function RenderTraitReference(myLvl, learnedCount, per, pw)
@@ -3842,10 +3890,7 @@ local function RenderTraitReference(myLvl, learnedCount, per, pw)
     local needle = SearchNeedle()
     local sig = FilterSig(needle)
     if sig ~= filter_sig then filter_sig = sig; filter_open = {} end
-    pcall(function()
-        local x = imgui.GetCursorScreenPos()
-        if type(x) == 'number' then trt_card = { x = x, w = pw } end
-    end)
+    NoteCard(pw)
     K.section_begin('trt_ref', 'Trait Sets', pw)
     local shown = 0
     if K.block_begin('##trt_ref_block') then
@@ -3865,6 +3910,7 @@ local function RenderTraitReference(myLvl, learnedCount, per, pw)
                 end
             end
             if #visible > 0 then
+                if trt_cost_sort then table.sort(visible, ByCost) end
                 shown = shown + 1
                 -- While searching / filtering, matching traits start collapsed
                 -- (filter_open); otherwise the user's trait_open state rules.
@@ -3920,6 +3966,7 @@ local function RenderNoTraits(myLvl, pw)
     for _, s in ipairs(EXTRAS) do
         if not TraitSpellHidden(s, myLvl) and NameHit(s.name, needle) and KindHit(s) then list[#list + 1] = s end
     end
+    if trt_cost_sort then table.sort(list, ByCost) end
     K.section_begin('trt_notrait', ('No Traits (%d)'):format(#list), pw)
     if #list == 0 then
         K.note(FiltersActive(needle) and 'No spells without a trait match your filters.'
@@ -3928,11 +3975,11 @@ local function RenderNoTraits(myLvl, pw)
         local tw = math.max(160, K.inner_width())
         if imgui.BeginTable('##trt_notrait_cols', 4, ImGuiTableFlags_SizingFixedFit or 0, { tw, 0 }) then
             imgui.TableSetupColumn('set',   ImGuiTableColumnFlags_WidthFixed or 0, 30)
-            imgui.TableSetupColumn('lv',    ImGuiTableColumnFlags_WidthFixed or 0, 30)
-            imgui.TableSetupColumn('spell', ImGuiTableColumnFlags_WidthStretch or 0)
             imgui.TableSetupColumn('cost',  ImGuiTableColumnFlags_WidthFixed or 0, 36)
+            imgui.TableSetupColumn('spell', ImGuiTableColumnFlags_WidthStretch or 0)
+            imgui.TableSetupColumn('lv',    ImGuiTableColumnFlags_WidthFixed or 0, 30)
             imgui.TableNextRow()
-            for i, h in ipairs({ 'Set', 'Lv', 'Spell', 'Cost' }) do
+            for i, h in ipairs({ 'Set', 'Cost', 'Spell', 'Lv' }) do
                 imgui.TableSetColumnIndex(i - 1); TextC(COL_COLHEAD, h)
             end
             for _, s in ipairs(list) do
@@ -3949,7 +3996,7 @@ local function RenderNoTraits(myLvl, pw)
                 end
                 imgui.TableSetColumnIndex(1)
                 imgui.AlignTextToFramePadding()
-                TextC(block and COL_GREY or COL_TEXT, (s.lvl and s.lvl > 0) and tostring(s.lvl) or '?')
+                TextC(block and COL_GREY or COL_TEXT, tostring(s.cost))
                 imgui.TableSetColumnIndex(2)
                 imgui.AlignTextToFramePadding()
                 local isL = s.rec and learned and learned[s.rec.key]
@@ -3957,7 +4004,7 @@ local function RenderNoTraits(myLvl, pw)
                 if imgui.IsItemHovered() then SpellTooltip(s, block, isL, 'No job trait') end
                 imgui.TableSetColumnIndex(3)
                 imgui.AlignTextToFramePadding()
-                TextC(block and COL_GREY or COL_TEXT, tostring(s.cost))
+                TextC(block and COL_GREY or COL_TEXT, (s.lvl and s.lvl > 0) and tostring(s.lvl) or '?')
             end
             imgui.EndTable()
         end
@@ -3966,7 +4013,109 @@ local function RenderNoTraits(myLvl, pw)
     K.section_end()
 end
 
--- Search box over the left pane; filters Trait Sets and No Traits.
+-- Traits each sheet spell belongs to (id -> { {t, pts}, ... }), for the
+-- flat list's search / Can Combo / hover card.
+local TRAITS_OF = {}
+for _, t in ipairs(TRAITS) do
+    for _, s in ipairs(t.spells) do
+        local l = TRAITS_OF[s.id]
+        if not l then l = {}; TRAITS_OF[s.id] = l end
+        l[#l + 1] = { t = t, pts = s.pts }
+    end
+end
+
+-- "Spells (N)": every spell in one table, level order (the default; the
+-- Trait Sets box on the Spells List row switches to the grouped view).
+local function RenderAllSpells(myLvl, learnedCount, pw)
+    local K, d = UIK, Design()
+    local needle = SearchNeedle()
+    NoteCard(pw)
+    local list, seen = {}, {}
+    local function consider(s)
+        if seen[s.id] then return end
+        seen[s.id] = true
+        if TraitSpellHidden(s, myLvl) or not KindHit(s) then return end
+        local tr = TRAITS_OF[s.id]
+        -- A search on a trait name keeps that trait's spells.
+        local hit = NameHit(s.name, needle)
+        if not hit and tr then
+            for _, e in ipairs(tr) do if NameHit(e.t.name, needle) then hit = true; break end end
+        end
+        if not hit then return end
+        -- Can Combo: keep a trait spell only when it's part of a valid
+        -- combination for one of its traits (or the trait can't be reached).
+        if cfg.bluemage_trait_can_combo and tr then
+            local ok = false
+            for _, e in ipairs(tr) do
+                if e.t.unreachable or TraitCombos(e.t, myLvl, learnedCount).used[s.id] then ok = true; break end
+            end
+            if not ok then return end
+        end
+        list[#list + 1] = s
+    end
+    for _, t in ipairs(TRAITS) do for _, s in ipairs(t.spells) do consider(s) end end
+    for _, s in ipairs(EXTRAS) do consider(s) end
+    table.sort(list, trt_cost_sort and ByCost or function(a, b)
+        if (a.lvl or 0) ~= (b.lvl or 0) then return (a.lvl or 0) < (b.lvl or 0) end
+        return a.name < b.name
+    end)
+
+    K.section_begin('trt_all', ('Spells (%d)'):format(#list), pw)
+    if #list == 0 then
+        K.note(FiltersActive(needle) and 'No spells match your filters.'
+            or 'No known spells at or below your level yet.')
+    elseif K.block_begin('##trt_all_block') then
+        local tw = math.max(160, K.inner_width())
+        if imgui.BeginTable('##trt_all_cols', 4, ImGuiTableFlags_SizingFixedFit or 0, { tw, 0 }) then
+            imgui.TableSetupColumn('set',   ImGuiTableColumnFlags_WidthFixed or 0, 30)
+            imgui.TableSetupColumn('cost',  ImGuiTableColumnFlags_WidthFixed or 0, 36)
+            imgui.TableSetupColumn('spell', ImGuiTableColumnFlags_WidthStretch or 0)
+            imgui.TableSetupColumn('lv',    ImGuiTableColumnFlags_WidthFixed or 0, 30)
+            imgui.TableNextRow()
+            for i, h in ipairs({ 'Set', 'Cost', 'Spell', 'Lv' }) do
+                imgui.TableSetColumnIndex(i - 1); TextC(COL_COLHEAD, h)
+            end
+            for _, s in ipairs(list) do
+                local block = TraitSpellBlock(s, myLvl)
+                imgui.TableNextRow()
+                imgui.TableSetColumnIndex(0)
+                if s.lvl > ERA_CAP then
+                    TextC(COL_GREY, ' -')
+                else
+                    local v = { d[s.id] and true or false }
+                    if imgui.Checkbox('##trtall_' .. s.id, v) then
+                        d[s.id] = v[1] or nil; settings.save()
+                    end
+                end
+                imgui.TableSetColumnIndex(1)
+                imgui.AlignTextToFramePadding()
+                TextC(block and COL_GREY or COL_TEXT, tostring(s.cost))
+                imgui.TableSetColumnIndex(2)
+                imgui.AlignTextToFramePadding()
+                local isL = s.rec and learned and learned[s.rec.key]
+                TextC(block and COL_GREY or (isL and COL_GOOD or COL_TEXT), s.name .. (isL and '  [X]' or ''))
+                if imgui.IsItemHovered() then
+                    local tl = 'No job trait'
+                    local tr = TRAITS_OF[s.id]
+                    if tr then
+                        local parts = {}
+                        for _, e in ipairs(tr) do parts[#parts + 1] = ('%s: %d trait pts'):format(e.t.name, e.pts) end
+                        tl = table.concat(parts, '\n')
+                    end
+                    SpellTooltip(s, block, isL, tl)
+                end
+                imgui.TableSetColumnIndex(3)
+                imgui.AlignTextToFramePadding()
+                TextC(block and COL_GREY or COL_TEXT, (s.lvl and s.lvl > 0) and tostring(s.lvl) or '?')
+            end
+            imgui.EndTable()
+        end
+        K.block_end()
+    end
+    K.section_end()
+end
+
+-- Search box over the left pane; filters the spell list (either view).
 local function RenderSpellSearch(w)
     local K = UIK
     local has = (trt_search[1] or '') ~= ''
@@ -4031,6 +4180,21 @@ local function RenderTypeFilters()
     box('MAB##trt_k_mab', 'mab')
     if imgui.IsItemHovered() then
         imgui.SetTooltip('Only spells Magic Attack Bonus boosts (magical nukes). Breath, physical, drain and fixed-damage spells are left out.')
+    end
+end
+
+-- Set-point cost boxes 1-4 (Cost row, under Spell type).
+local function RenderCostFilters()
+    for i = 1, 4 do
+        if i > 1 then imgui.SameLine(0, 14) end
+        local v = { trt_cost[i] }
+        if imgui.Checkbox(('%d##trt_c_%d'):format(i, i), v) then trt_cost[i] = v[1] end
+    end
+    imgui.SameLine(0, 14)
+    local v = { trt_cost_sort }
+    if imgui.Checkbox('Sort by cost##trt_c_sort', v) then trt_cost_sort = v[1] end
+    if imgui.IsItemHovered() then
+        imgui.SetTooltip('Sort the spell lists by set-point cost, lowest to highest.')
     end
 end
 
@@ -4244,6 +4408,7 @@ local function SendBlu(add_idx, slot, slot_val)
     p[0x04 + 1] = add_idx or 0
     p[0x08 + 1] = BLU_JOB_ID
     if slot then p[0x0C + slot] = slot_val end    -- slot 1..20 -> byte 0x0C + slot - 1
+    M._lock_pending = true                        -- spell-change timer (if packet_out misses it)
     return pcall(function() pm:AddOutgoingPacket(0x102, p) end)
 end
 
@@ -4759,6 +4924,23 @@ local function RenderTraitDesigner(myLvl, used, count, per, chosen, pw)
     if not any then K.note('None yet - tick spells on the left.') end
     K.section_end()
 
+    -- ---- Stats gained ----
+    K.section_begin('trt_stats', 'Stats Gained', pw)
+    if count == 0 then
+        K.note('None yet - tick spells on the left.')
+    elseif imgui.BeginTable('##trt_stats_cols', 3, ImGuiTableFlags_SizingFixedFit or 0, { math.max(160, K.inner_width()), 0 }) then
+        for i = 1, 3 do imgui.TableSetupColumn('stat' .. i, ImGuiTableColumnFlags_WidthStretch or 0) end
+        local totals = StatTotals(chosen)
+        for i, name in ipairs(STAT_ORDER) do
+            if i % 3 == 1 then imgui.TableNextRow() end
+            imgui.TableSetColumnIndex((i - 1) % 3)
+            local v = totals[name] or 0
+            TextC(v > 0 and COL_GOOD or (v < 0 and COL_BAD or COL_GREY), ('%s%+d'):format(name, v))
+        end
+        imgui.EndTable()
+    end
+    K.section_end()
+
     -- ---- Spells set ----
     K.section_begin('trt_chosen', ('Spells Set (%d)'):format(count), pw)
     if count == 0 then
@@ -4840,7 +5022,7 @@ local function RenderTraitsTab()
             end
         end
 
-        K.row('Filters', 'Narrow the Trait Sets list. Hover each box for details.')
+        K.row('Spells List', 'Narrow the spell list below. Hover each box for details.')
         K.check('Only learned##trt', cfg.bluemage_trait_only_learned, function(v)
             cfg.bluemage_trait_only_learned = v
         end, 'Greys out spells you haven\'t learned and leaves them out of the combinations.')
@@ -4853,6 +5035,10 @@ local function RenderTraitsTab()
         K.check('Can Combo##trt', cfg.bluemage_trait_can_combo, function(v)
             cfg.bluemage_trait_can_combo = v
         end, 'Only show traits you can actually unlock with the spells allowed by the other filters, and only the spells that are part of a valid combination.')
+        imgui.SameLine(0, 14)
+        K.check('Trait Sets##trt', cfg.bluemage_trait_grouped, function(v)
+            cfg.bluemage_trait_grouped = v
+        end, 'Group the list by job trait (Trait Sets, then No Traits). Off: one list of every spell.')
 
         -- Magic / Physical / Ranged: filter the Trait Sets and No Traits lists.
         -- Spell type row: Element dropdown first, then Magic / Physical / Ranged.
@@ -4860,6 +5046,8 @@ local function RenderTraitsTab()
         RenderElementFilter(ElementComboWidth())
         imgui.SameLine(0, 14)
         RenderTypeFilters()
+        K.row('Cost', 'Only spells with these set-point costs. None ticked = any cost. Sort by cost lists the cheapest spells first.')
+        RenderCostFilters()
         imgui.EndTable()
     end
     K.section_end()
@@ -4896,8 +5084,12 @@ local function RenderTraitsTab()
         used_h = 3 * sh
     end
     imgui.BeginChild('##bm_traits_ref', { lw, math.max(60, ah - used_h) })
-    RenderTraitReference(myLvl, learnedCount, per, K.panel_width())
-    RenderNoTraits(myLvl, K.panel_width())
+    if cfg.bluemage_trait_grouped then
+        RenderTraitReference(myLvl, learnedCount, per, K.panel_width())
+        RenderNoTraits(myLvl, K.panel_width())
+    else
+        RenderAllSpells(myLvl, learnedCount, K.panel_width())
+    end
     imgui.Dummy({ 0, 4 })
     imgui.EndChild()
     imgui.EndGroup()
@@ -5100,6 +5292,69 @@ end)()
 -- Settings tab (in-window config UI), laid out like Codex's config tabs:
 -- titled panels with label/control rows (see the UI kit near the top).
 -- =========================
+-- =========================
+-- Spell-change timer: after any Blue Magic set change the server puts every
+-- set spell on a 60 s recast (LSB 0x102 handler). A small bar counts it down.
+-- On M so it doesn't add locals to the main chunk.
+-- =========================
+do
+    local LOCK_SECS = 60
+    local lock_start, testing, repos = nil, false, false
+
+    -- Test button: show the bar now, even off BLU. Cancel stops a test.
+    function M.setlock_preview() lock_start = os.clock(); testing = true end
+    function M.setlock_testing() return testing end
+    function M.setlock_cancel()
+        if testing then lock_start = nil; testing = false end
+    end
+    -- Reset position button: move the bar back to its default spot.
+    function M.setlock_reset_pos(x, y)
+        cfg.bluemage_setlock_x, cfg.bluemage_setlock_y = x, y
+        settings.save(); repos = true
+    end
+
+    local function argb(v)
+        v = v or 0xFF6699FF
+        return { (math.floor(v / 0x10000) % 256) / 255, (math.floor(v / 0x100) % 256) / 255,
+                 (v % 256) / 255, (math.floor(v / 0x1000000) % 256) / 255 }
+    end
+
+    function M._setlock_render()
+        if M._lock_pending then M._lock_pending = false; lock_start = os.clock(); testing = false end
+        if not lock_start then return end
+        local left = LOCK_SECS - (os.clock() - lock_start)
+        if left <= 0 then lock_start = nil; testing = false; return end
+        if cfg.bluemage_setlock_bar == false and not testing then return end
+        if not testing and not M.on_blu() then return end
+
+        imgui.SetNextWindowPos({ cfg.bluemage_setlock_x or 860, cfg.bluemage_setlock_y or 120 },
+            repos and ImGuiCond_Always or ImGuiCond_FirstUseEver)
+        repos = false
+        local flags = bit.bor(ImGuiWindowFlags_NoTitleBar or 0, ImGuiWindowFlags_AlwaysAutoResize or 0,
+            ImGuiWindowFlags_NoScrollbar or 0, ImGuiWindowFlags_NoCollapse or 0,
+            ImGuiWindowFlags_NoFocusOnAppearing or 0, ImGuiWindowFlags_NoNav or 0)
+        if cfg.bluemage_lock_ui then flags = bit.bor(flags, ImGuiWindowFlags_NoMove) end
+        PushWindowTheme(BgColor())
+        if imgui.Begin('##blu_setlock', { true }, flags) then
+            pcall(function()
+                if cfg.bluemage_setlock_text ~= false then
+                    imgui.Text(('Blue Magic ready in %ds'):format(math.ceil(left)))
+                end
+                DrawProgressBar(1 - left / LOCK_SECS, cfg.bluemage_setlock_w or 180, cfg.bluemage_setlock_h or 10,
+                    argb(cfg.bluemage_setlock_color))
+                local px, py = imgui.GetWindowPos()
+                if px and py and (math.abs(px - (cfg.bluemage_setlock_x or 0)) > 0.5
+                               or math.abs(py - (cfg.bluemage_setlock_y or 0)) > 0.5) then
+                    cfg.bluemage_setlock_x, cfg.bluemage_setlock_y = px, py
+                    settings.save()
+                end
+            end)
+        end
+        imgui.End()
+        PopWindowTheme()
+    end
+end
+
 local function RenderConfigTab()
     local K, UI = UIK, UIK.UI
     local function dis_begin(off) if off and imgui.BeginDisabled then imgui.BeginDisabled() end end
@@ -5118,7 +5373,7 @@ local function RenderConfigTab()
         imgui.SameLine(0, 6); K.text(UI.dim, 'or'); imgui.SameLine(0, 6)
         K.text(UI.dim, '/blut')
 
-        K.row('Lock its position', 'Stops the main window and the tracker window being dragged or resized by accident.')
+        K.row('Lock its position', 'Stops the main window, the tracker window and the spell-change timer bar being dragged or resized by accident.')
         K.check('##blu_lock', cfg.bluemage_lock_ui, function(v)
             cfg.bluemage_lock_ui = v
             if vt and vt.cfg_bluemage_lock_ui then vt.cfg_bluemage_lock_ui[1] = v end
@@ -5199,6 +5454,44 @@ local function RenderConfigTab()
     end
     K.section_end()
 
+    -- ================= Spell-change timer =================
+    local sl_off = (cfg.bluemage_setlock_bar == false)
+    K.section_begin('blu_setlock', 'Spell-Change Timer', pw)
+    if K.rows_begin('##blu_rows_setlock') then
+        K.row('Show timer bar', 'After you change your set Blue Magic spells (game menu, Apply or Load Current Set) you can\'t cast Blue Magic for 60 seconds. Shows a small countdown bar while you are BLU main or support. Drag it where you like.')
+        K.check('##blu_setlock', not sl_off, function(v) cfg.bluemage_setlock_bar = v end)
+
+        dis_begin(sl_off)
+        K.row('Bar width', 'Width of the bar in pixels.')
+        K.slider('int', '##blu_setlock_w', cfg.bluemage_setlock_w or 180, 80, 400, '%d px',
+            default_cfg and default_cfg.bluemage_setlock_w, function(v) cfg.bluemage_setlock_w = v end)
+
+        K.row('Bar height', 'Height of the bar in pixels.')
+        K.slider('int', '##blu_setlock_h', cfg.bluemage_setlock_h or 10, 4, 40, '%d px',
+            default_cfg and default_cfg.bluemage_setlock_h, function(v) cfg.bluemage_setlock_h = v end)
+
+        K.row('Show countdown text', 'Shows "Blue Magic ready in Ns" above the bar.')
+        K.check('##blu_setlock_text', cfg.bluemage_setlock_text ~= false, function(v) cfg.bluemage_setlock_text = v end)
+
+        color_row('Bar color', 'bluemage_setlock_color', 'Fill color of the bar.')
+        dis_end(sl_off)
+
+        K.row('Test', 'Shows the bar now (also when you are not on BLU) so you can see it and drag it into place.')
+        -- Test Timer turns into Cancel while a test is running.
+        if M.setlock_testing() then
+            if K.button('Cancel##blu_setlock_test') then M.setlock_cancel() end
+        elseif K.button('Test Timer##blu_setlock_test') then
+            M.setlock_preview()
+        end
+        imgui.SameLine(0, 8)
+        if K.button('Reset position##blu_setlock_pos') then
+            M.setlock_reset_pos(default_cfg and default_cfg.bluemage_setlock_x or 860,
+                                default_cfg and default_cfg.bluemage_setlock_y or 120)
+        end
+        imgui.EndTable()
+    end
+    K.section_end()
+
     -- ================= Spawn maps (mini-map + Zone tab) =================
     K.section_begin('blu_maps', 'Maps', pw)
     if K.rows_begin('##blu_rows_maps') then
@@ -5224,7 +5517,7 @@ local function RenderConfigTab()
     -- ================= Defaults =================
     K.section_begin('blu_defaults', 'Defaults', pw)
     if K.rows_begin('##blu_rows_defaults') then
-        K.row('All settings', 'Puts the window, splash, map and seen-counter options back to their defaults. Learned spells come from your spellbook and are not touched.')
+        K.row('All settings', 'Puts the window, splash, spell-change timer, map and seen-counter options back to their defaults. Learned spells come from your spellbook and are not touched.')
         if K.button('Reset##bluemage_reset_all') and default_cfg then
             M.reset_settings(default_cfg)
             if vt.cfg_bluemage_font_scale    then vt.cfg_bluemage_font_scale[1]    = cfg.bluemage_font_scale end
@@ -5285,6 +5578,9 @@ function M.render()
     -- The separate tracker window renders independently of the main window
     -- (it shows whenever the track mode is not 'off').
     RenderTracker()
+
+    -- Spell-change timer bar (shows on its own, main window open or not).
+    if M._setlock_render then pcall(M._setlock_render) end
 
     if not cfg.bluemage_open then return end
 
@@ -5787,6 +6083,12 @@ function M.reset_settings(default_config)
     cfg.bluelearn_color_top     = default_config.bluelearn_color_top
     cfg.bluelearn_color_bottom  = default_config.bluelearn_color_bottom
     cfg.bluelearn_outline_color = default_config.bluelearn_outline_color
+    -- Spell-change timer bar
+    cfg.bluemage_setlock_bar   = default_config.bluemage_setlock_bar
+    cfg.bluemage_setlock_w     = default_config.bluemage_setlock_w
+    cfg.bluemage_setlock_h     = default_config.bluemage_setlock_h
+    cfg.bluemage_setlock_text  = default_config.bluemage_setlock_text
+    cfg.bluemage_setlock_color = default_config.bluemage_setlock_color
     settings.save()
 end
 
