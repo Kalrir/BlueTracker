@@ -1496,7 +1496,7 @@ local function DrawSpellRow(r, bluLvl, skill)
         imgui.Separator()
         imgui.PushStyleColor(ImGuiCol_Text, { 0.70, 0.73, 0.85, 1.0 })
         imgui.Text(('%s  -  %s'):format(
-            (r.kind == 'Phys') and 'Physical' or 'Magical', r.role))
+            (r.kind == 'Phys') and 'Physical' or ((r.kind == 'Mag') and 'Magical' or 'Type unknown'), r.role))
         imgui.Text(('Usable at Lv %d   -   Learn by Lv %s (capped skill)'):format(r.lvl, MRL[r.key] and tostring(MRL[r.key]) or '?'))
         imgui.Text(('Needs Blue Magic skill %d'):format(REQSK[r.key] or 0))
         imgui.Text('Type: ' .. r.elem)
@@ -1533,7 +1533,7 @@ local function DrawSpellRow(r, bluLvl, skill)
 
     -- col 4: Type  ("P Slashing" / "M Fire")
     imgui.PushStyleColor(ImGuiCol_Text, (status == 'dim') and baseCol or (ELEM_COLORS[r.elem] or baseCol))
-    imgui.Text(((r.kind == 'Phys') and 'P ' or 'M ') .. r.elem)
+    imgui.Text(((r.kind == 'Phys') and 'P ' or ((r.kind == 'Mag') and 'M ' or '? ')) .. r.elem)
     imgui.PopStyleColor(1)
     imgui.NextColumn()
 
@@ -1943,7 +1943,7 @@ local function DrawDetailPanel()
 
     imgui.PushStyleColor(ImGuiCol_Text, { 0.70, 0.73, 0.85, 1.0 })
     imgui.Text(('Family: %s     Type: %s %s     Usable Lv %d     Learnable Lv %s')
-        :format(sel.fam or '\226\128\148', (sel.kind == 'Phys') and 'P' or 'M', sel.elem,
+        :format(sel.fam or '\226\128\148', (sel.kind == 'Phys') and 'P' or ((sel.kind == 'Mag') and 'M' or '?'), sel.elem,
                 sel.lvl, MRL[sel.key] and tostring(MRL[sel.key]) or '?'))
     imgui.PopStyleColor(1)
 
@@ -3476,7 +3476,7 @@ do
         local total = 0
         for _, s in ipairs(t.spells or {}) do
             -- Only spells that exist on this server (the spell database = the
-            -- 106 in-game spells); sheet rows for later spells are skipped.
+            -- in-game spells); sheet rows for later spells are skipped.
             local rec = byname[DB.keyify(s[2])]
             if rec then
                 tt.spells[#tt.spells + 1] = {
@@ -3511,8 +3511,10 @@ do
         end
     end
     for _, r in ipairs(SORTED) do
-        if not on_sheet[r.key] and not ALL_BY_ID[r.key] then
-            local e = { lvl = r.lvl, name = r.name, cost = BP[r.key] or 0, pts = 0,
+        -- A spell with no known set-point cost (2.1.1 spells not yet checked
+        -- in game) is left out, so it never looks free in the designer.
+        if not on_sheet[r.key] and not ALL_BY_ID[r.key] and BP[r.key] ~= nil then
+            local e = { lvl = r.lvl, name = r.name, cost = BP[r.key], pts = 0,
                         rec = r, id = r.key, extra = true }
             ALL_BY_ID[r.key] = e
             EXTRAS[#EXTRAS + 1] = e
@@ -3695,7 +3697,7 @@ local function SpellInfo(s)
     local r = s and s.rec
     if not r then return nil end
     return {
-        typ  = ((r.kind == 'Phys') and 'Physical' or 'Magical') .. ' - ' .. (r.role or '?'),
+        typ  = ((r.kind == 'Phys') and 'Physical' or ((r.kind == 'Mag') and 'Magical' or 'Type unknown')) .. ' - ' .. (r.role or '?'),
         tcol = ROLE_COLORS[r.role] or COL_TEXT,
         elem = r.elem or '-',
         ecol = ELEM_COLORS[r.elem] or COL_TEXT,

@@ -2,7 +2,7 @@
 
 Blue Magic tracker addon for **Ashita v4 / HorizonXI** (75-era, LSB server).
 Install path: `<Ashita>/addons/blutracker/` — load with `/addon load blutracker`.
-Current version: **1.61** (Presets tab: Save / Load / Apply, search, No Traits).
+Current version: **1.62** (HorizonXI 2.1.1 Blue Magic data: 114 spells).
 
 > Keep this file up to date after every change and re-upload it to the
 > "FFXI BlueTracker" project.
@@ -23,9 +23,13 @@ Current version: **1.61** (Presets tab: Save / Load / Apply, search, No Traits).
 
 ### data/
 
+Source priority for spell data: Horizon (in-game cards / user, client datamine at https://horizon-mine.surge.sh — raw JSON under
+`/data/` (`releases.json`, `diff-<from>-<to>.json` with `.blu[]` = points / unbridled / level / family / physical), HorizonXI wiki) > LSB / ASB > retail (bg-wiki),
+with the source noted in a comment when it isn't Horizon.
+
 | File | Contents |
 |---|---|
-| `bluemage_spells.lua` | Spell DB (`DB.SPELLS`, `DB.BY_KEY`, `DB.keyify`, ROLES/FAMILIES/TRAITS lists). key = lowercase name, non-alnum stripped. Level, kind, trait, family and MP **verified against the in-game spell cards** (`cards/` folder, 106 cards) in 1.43. `DB.STATS` (key -> card text, e.g. `'HP-5 MP+5'`; 100 spells, the other 6 cards list none) → `rec.stats`, shown as "Stats when set" in the Spells tab tooltip and the Presets hover card. |
+| `bluemage_spells.lua` | Spell DB (`DB.SPELLS`, `DB.BY_KEY`, `DB.keyify`, ROLES/FAMILIES/TRAITS lists). key = lowercase name, non-alnum stripped. Level, kind, trait, family and MP **verified against the in-game spell cards** (`cards/` folder, 106 cards) in 1.43. 1.62 adds the 8 HorizonXI 2.1.1 spells (Howl, Battery Charge, Medusa Javelin, Goblin Rush, Kibosh, Quake Stomp, Sinker Drill, Rail Cannon; 114 total): fields not yet confirmed in game are `'?'` (kind `'?'` shows as "Type unknown" / `?`; trait `'?'` is kept out of `DB.TRAITS`), family `'—'`. `DB.STATS` (key -> card text, e.g. `'HP-5 MP+5'`; 100 spells, the other 6 cards list none) → `rec.stats`, shown as "Stats when set" in the Spells tab tooltip and the Presets hover card. |
 | `bluemage_spellids.lua` (`SID`) | spell key -> FFXI spell id (512+). `id - 0x200` is the byte used in packets 0x102/0x044. |
 | `bluemage_setpoints.lua` (`BP`) | spell key -> set-point cost, from the HorizonXI wiki spell list "B" column. Used for spells not on the trait sheet (sheet cost wins). All 14 no-trait spells' values match the in-game cards. |
 | `cards/` | User's in-game spell tooltip screenshots (one per spell, png/webp) — the source of truth for level / MP / set points / trait / trait points / family. Not loaded by the addon. |
@@ -40,14 +44,14 @@ Current version: **1.61** (Presets tab: Save / Load / Apply, search, No Traits).
 
 ### Folders on disk
 
-`<Ashita>` = `AshitaCore:GetInstallPath()` = `~/Games/HorizonXI/Game` on Linux, `C:\Games\HorizonXI\Game` on Windows. Ashita settings folders are named `<Name>_<ServerId>`; `defaults/` is used before login.
+`<Ashita>` = `AshitaCore:GetInstallPath()` = `~/Games/HorizonXI/Game` on Linux (Wine `Z:\home\talrir\Games\HorizonXI\Game`), `C:\Games\HorizonXI\Game` on Windows. Ashita settings folders are named `<Name>_<ServerId>`; `defaults/` is used before login.
 
 | Folder | Read / write | What's there |
 |---|---|---|
 | `<Ashita>/addons/blutracker/` | R | The code (`addon.path`), `data/`, `src/`, `gdifonts/`, `sounds/` (BlueLearn splash wav). The addon writes nothing here. |
 | `<Ashita>/addons/blutracker/maps/` | R (optional) | PNG zone maps for `load_map_texture` in tracker.lua. **The folder doesn't exist**, so each lookup is cached as a miss and returns nil. |
 | `<Ashita>/addons/blutracker/cards/`, `tools/` | — | Reference screenshots and the generator script. Not loaded. |
-| `<Ashita>/config/addons/BluTracker/<Name>_<ServerId>/settings.lua` | R + W | `cfg` (Ashita settings, per character) plus `defaults/settings.lua`. Holds the off-job cache, presets and the floor cache (`bluemage_floorcache_str`). |
+| `<Ashita>/config/addons/BluTracker/<Name>_<ServerId>/settings.lua` | R + W | `cfg` (Ashita settings, per character: Falrir, Kalrir, Potelf) plus `defaults/settings.lua`. Holds the off-job cache, presets and the floor cache (`bluemage_floorcache_str`). |
 | `<Ashita>/config/addons/BluTracker/*/floorcache.lua` | — | Leftover from an older version. The current code keeps the floor cache inside settings.lua and never reads this file. |
 | FFXI client DATs (`<Ashita>/SquareEnix/FINAL FANTASY XI/ROM*/`) | R | `src/gamemap.lua` opens zone map DATs through Ashita's ResourceManager (`GetFilePath`), so the path is never hard-coded. |
 
@@ -139,7 +143,9 @@ Current version: **1.61** (Presets tab: Save / Load / Apply, search, No Traits).
 ### Presets tab (inside `RenderTraitsTab` closure; internal names still say "trait")
 
 - `TRAITS` — trait sheet resolved to DB records (sheet rows with no DB spell are skipped, so
-  the Presets tab lists exactly the 106 server spells: 92 on Trait Sets + 14 No Traits);
+  the Presets tab lists 111 of the 114 spells: 92 on Trait Sets + 19 No Traits (Goblin Rush, Sinker Drill, Rail Cannon can't be set:
+  the client marks ids 736-738 unbridled, and the HorizonXI wiki says so for Goblin Rush); a spell with no `BP` cost and not on the
+  sheet is **left out of `EXTRAS`** (so out of Presets / Apply), so it never looks free);
   `t.unreachable` = the trait's spells together have fewer trait points than `need` (Counter,
   Resist Gravity, Resist Slow: 4 / 8) — shown with an orange "Only X / Y trait points from these
   spells." line and never hidden by the Can Combo filter; each spell `s = { lvl, name, cost, pts, rec, id, idx }`
@@ -269,6 +275,20 @@ Current version: **1.61** (Presets tab: Save / Load / Apply, search, No Traits).
 
 ## Change log
 
+- **1.62** — HorizonXI 2.1.1 data: MP changes for 15 spells (Screwdriver 19, Smite of Rage 25, Bludgeon 18,
+  Terror Touch 28, Mandibular Bite 34, Sickle Slash 37, Helldive 14, Jet Stream 42, Claw Cyclone 22, Uppercut 28,
+  Pinecone Bomb 43, Grand Slam 22, Vanity Dive 26, Quadratic Continuum 50, Empty Thrash 41). 8 new spells (ids
+  655 Howl, 662 Battery Charge, 666 Medusa Javelin, 736 Goblin Rush, 714 Kibosh, 712 Quake Stomp, 737 Sinker Drill,
+  738 Rail Cannon); reqskill / MRL derived (cap at level − 31). Set points (client values, user-confirmed): Howl 2,
+  Battery Charge 3, Medusa Javelin 3, Kibosh 6, Quake Stomp 6; Goblin Rush, Sinker Drill and Rail Cannon none
+  (can't be set: client "unbridled" flag; Unbridled-only spells carry 0 points)
+  (Triumphant Roar removed from `bluemage_setpoints.lua`). Skill-rule fixes: Empty Thrash 74 / Lv24, Winds of
+  Promyvion 152 / Lv50. From the HorizonXI wiki (2026-12-17): Howl Demons, Battery Charge Arcana (Magic Pots),
+  Medusa Javelin Phys Piercing Petrify (Luminians/Aern), Goblin Rush Phys Blunt Fusion/Impaction (Beastmen),
+  Rail Cannon Mag; learn-from rows for Howl, Battery Charge, Goblin Rush. Kibosh, Quake Stomp, Sinker Drill:
+  filled from LSB mob skills (Kibosh Amnesia / Quake Stomp next-attack buff, both Beastmen: Qiqirn / Trolls) and
+  LSB SC (Sinker Drill Gravitation/Reverb.). No stats for the three unsettable spells.
+  Still `'?'`: traits of the 2.1.1 spells, Sinker Drill damage type; no learn-from rows (LSB/retail mobs are ToAU / Lv76+).
 - **1.61** — Presets: new **Stats Gained** card under Traits Gained with the totals for Your Set-up.
 - **1.60** — Spell descriptions: "Stats when set" line (stats gained / lost, from the spell cards) in the
   Spells tab tooltip and the Presets hover card.

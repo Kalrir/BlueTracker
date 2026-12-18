@@ -107,4 +107,13 @@ return {
     ["exuviation"] = 645,
     ["plasmacharge"] = 615,
     ["verticalcleave"] = 617,
+    -- HorizonXI 2.1.1 (Goblin Rush, Sinker Drill, Rail Cannon moved to 736-738)
+    ["howl"] = 655,
+    ["batterycharge"] = 662,
+    ["medusajavelin"] = 666,
+    ["goblinrush"] = 736,
+    ["kibosh"] = 714,
+    ["quakestomp"] = 712,
+    ["sinkerdrill"] = 737,
+    ["railcannon"] = 738,
 }

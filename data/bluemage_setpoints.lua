@@ -19,7 +19,7 @@ return {
     ["powerattack"]        = 1,   -- Power Attack
     ["sproutsmack"]        = 2,   -- Sprout Smack
     ["wildoats"]           = 3,   -- Wild Oats
-    ["metallicbody"]       = 1,   -- Metallic Body
+    ["metallicbody"]       = 3,   -- Metallic Body (2.0.0)
     ["cocoon"]             = 1,   -- Cocoon
     ["queasyshroom"]       = 2,   -- Queasyshroom
     ["battledance"]        = 3,   -- Battle Dance
@@ -59,7 +59,7 @@ return {
     ["geistwall"]          = 3,   -- Geist Wall
     ["awfuleye"]           = 2,   -- Awful Eye
     ["refueling"]          = 4,   -- Refueling
-    ["bloodsaber"]         = 2,   -- Blood Saber
+    ["bloodsaber"]         = 3,   -- Blood Saber (2.0.0)
     ["sickleslash"]        = 4,   -- Sickle Slash
     ["jettatura"]          = 4,   -- Jettatura
     ["icebreak"]           = 3,   -- Ice Break
@@ -89,10 +89,10 @@ return {
     ["hydroshot"]          = 3,   -- Hydro Shot
     ["feathertickle"]      = 2,   -- Feather Tickle
     ["yawn"]               = 3,   -- Yawn
-    ["voracioustrunk"]     = 4,   -- Voracious Trunk
+    ["voracioustrunk"]     = 3,   -- Voracious Trunk (2.0.0)
     ["infrasonics"]        = 4,   -- Infrasonics
     ["zephyrmantle"]       = 2,   -- Zephyr Mantle
-    ["frostbreath"]        = 3,   -- Frost Breath
+    ["frostbreath"]        = 4,   -- Frost Breath (2.0.0)
     ["sandspray"]          = 2,   -- Sandspray
     ["corrosiveooze"]      = 4,   -- Corrosive Ooze
     ["diamondhide"]        = 3,   -- Diamondhide
@@ -107,7 +107,6 @@ return {
     ["asuranclaws"]        = 2,   -- Asuran Claws
     ["lowing"]             = 2,   -- Lowing
     ["heatbreath"]         = 4,   -- Heat Breath
-    ["triumphantroar"]     = 3,   -- Triumphant Roar
     ["disseverment"]       = 5,   -- Disseverment
     ["subzerosmash"]       = 4,   -- Sub-zero Smash
     ["salinecoat"]         = 3,   -- Saline Coat
@@ -121,4 +120,15 @@ return {
     ["plasmacharge"]       = 4,   -- Plasma Charge
     ["verticalcleave"]     = 3,   -- Vertical Cleave
     ["pleniluneembrace"]   = 4,   -- Plenilune Embrace
+    -- HorizonXI 2.1.1 (client values, confirmed by the user 2026-12-17).
+    -- Goblin Rush, Sinker Drill, Rail Cannon: the client says 0 (left over from the
+    -- spells those ids used to hold). All three are left out on purpose: the
+    -- client marks ids 736-738 "unbridled" (horizon-mine.surge.sh, data/diff-0008-0010.json)
+    -- and the HorizonXI wiki says Goblin Rush can't be set (Unbridled Learning only).
+    -- A spell with no cost here is left out of the Presets designer.
+    ["howl"]               = 2,   -- Howl (id 655, was Triumphant Roar)
+    ["batterycharge"]      = 3,   -- Battery Charge
+    ["medusajavelin"]      = 3,   -- Medusa Javelin
+    ["kibosh"]             = 6,   -- Kibosh
+    ["quakestomp"]         = 6,   -- Quake Stomp
 }
